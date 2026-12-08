@@ -919,3 +919,225 @@ func TestEditingDoesNotLeaveTheStoredTextBehind(t *testing.T) {
 		t.Errorf("after esc the row holds %q, want the original text", got)
 	}
 }
+
+func TestTypedFormulaShowsItsValue(t *testing.T) {
+	u := New(sheet.New())
+	typeText(u, "6")
+	press(u, key(term.KEnter))
+	typeText(u, "7")
+	press(u, key(term.KEnter))
+	typeText(u, "=A1*A2")
+	press(u, key(term.KEnter))
+	ls := lines(u, 80, 24)
+	if got := cellText(ls, 0, 2); got != "        42" {
+		t.Errorf("formula cell = %q, want the value, right aligned", got)
+	}
+	// The status line keeps the formula, so it can be edited again.
+	press(u, key(term.KUp))
+	ls = lines(u, 80, 24)
+	if !strings.Contains(ls[22], "A3 | =A1*A2") {
+		t.Errorf("status line = %q, want the formula", ls[22])
+	}
+}
+
+func TestEditingAFormulaOpensItsText(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "=2+3")
+	press(u, key(term.KEnter))
+	if u.Mode() != ModeEdit || u.EditText() != "=2+3" {
+		t.Fatalf("edit = %q, want the formula text", u.EditText())
+	}
+	ls := lines(u, 80, 24)
+	if got := strings.TrimRight(cellText(ls, 0, 0), " "); got != "=2+3" {
+		t.Errorf("editing cell = %q, want the formula being typed", got)
+	}
+	press(u, key(term.KEsc))
+	ls = lines(u, 80, 24)
+	if got := cellText(ls, 0, 0); got != "         5" {
+		t.Errorf("after escape = %q, want the value back", got)
+	}
+}
+
+func TestFormulaErrorsAndHashes(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "=1/0")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 0}, "=A1")
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 1}, "=10^12")
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 2}, "=A3")
+	ls := lines(u, 80, 24)
+	if got := strings.TrimRight(cellText(ls, 0, 0), " "); got != "#DIV/0!" {
+		t.Errorf("error cell = %q", got)
+	}
+	if got := strings.TrimRight(cellText(ls, 1, 0), " "); got != "#DIV/0!" {
+		t.Errorf("a reference to an error cell = %q", got)
+	}
+	if got := cellText(ls, 0, 1); got != "##########" {
+		t.Errorf("a value too wide for the cell = %q, want hashes", got)
+	}
+	if got := strings.TrimRight(cellText(ls, 0, 2), " "); got != "#CIRC!" {
+		t.Errorf("a self reference = %q", got)
+	}
+}
+
+func TestTextResultSpillsButNumbersDoNot(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "=REPT(1,1)") // unknown: #NAME?
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 1}, `="long text result"`)
+	ls := lines(u, 80, 24)
+	if got := strings.TrimRight(cellText(ls, 0, 0), " "); got != "#NAME?" {
+		t.Errorf("unknown function = %q", got)
+	}
+	if got := cellText(ls, 1, 0); got != "" {
+		t.Errorf("the error spilled into B1: %q", got)
+	}
+	if got := ls[2][gutterW : gutterW+16]; got != "long text result" {
+		t.Errorf("a text result did not spill: %q", got)
+	}
+}
+
+func shift(k term.Kind) term.Event { return term.Event{Kind: k, Mod: term.ModShift} }
+
+func TestShiftArrowsSelectARange(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "1")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 0}, "2")
+	press(u, shift(term.KRight), shift(term.KDown))
+	from, to, ok := u.Selection()
+	if !ok || from != (sheet.Ref{Col: 0, Row: 0}) || to != (sheet.Ref{Col: 1, Row: 1}) {
+		t.Fatalf("selection = %v..%v ok=%v, want A1..B2", from, to, ok)
+	}
+	ls := lines(u, 80, 24)
+	if !strings.Contains(ls[22], "A1:B2 |") {
+		t.Errorf("status line = %q, want the range", ls[22])
+	}
+	// The whole rectangle is highlighted, not just the cursor.
+	c := canvasOf(u, 80, 24)
+	for _, cell := range [][2]int{{0, 0}, {1, 0}, {1, 1}} {
+		x := gutterW + cell[0]*colStep
+		if got := c.CellAt(x, 1+cell[1]).A; got != screen.AttrReverse {
+			t.Errorf("cell %v is not highlighted", cell)
+		}
+	}
+	// A plain move drops it.
+	press(u, term.Event{Kind: term.KLeft})
+	if _, _, ok := u.Selection(); ok {
+		t.Errorf("a plain move left the selection on")
+	}
+	if status := lines(u, 80, 24)[22]; strings.Contains(status, ":") {
+		t.Errorf("status line still shows a range: %q", status)
+	}
+}
+
+func TestCopyPasteMovesReferences(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "1")
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 1}, "2")
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 2}, "3")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 0}, "=A1*10")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 1}, "=A2*10")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 2}, "=A3*10")
+	// Select B1:B3 and copy it.
+	press(u, key(term.KRight))
+	press(u, shift(term.KDown), shift(term.KDown))
+	press(u, ctrl('c'))
+	if got := u.Note(); got != "COPIED B1:B3" {
+		t.Errorf("note = %q", got)
+	}
+	// Paste at C1: the formulas move one column right.
+	press(u, key(term.KHome), key(term.KUp), key(term.KUp), key(term.KRight), key(term.KRight))
+	press(u, ctrl('v'))
+	if got := u.Sheet().Get(sheet.Ref{Col: 2, Row: 0}); got != "=B1*10" {
+		t.Errorf("C1 = %q, want =B1*10", got)
+	}
+	if got := u.Sheet().Get(sheet.Ref{Col: 2, Row: 2}); got != "=B3*10" {
+		t.Errorf("C3 = %q, want =B3*10", got)
+	}
+	if got := u.Note(); !strings.HasPrefix(got, "PASTED C1:C3 AT C1") {
+		t.Errorf("note = %q", got)
+	}
+	// The pasted block is selected.
+	if _, to, ok := u.Selection(); !ok || to != (sheet.Ref{Col: 2, Row: 2}) {
+		t.Errorf("pasted block is not selected")
+	}
+}
+
+func TestPasteWithNothingCopied(t *testing.T) {
+	u := New(sheet.New())
+	press(u, ctrl('v'))
+	if got := u.Note(); got != "NOTHING COPIED" {
+		t.Errorf("note = %q, want NOTHING COPIED", got)
+	}
+	if !strings.Contains(lines(u, 80, 24)[23], "NOTHING COPIED") {
+		t.Errorf("the note is not on the hint line")
+	}
+}
+
+func TestFillDownFromTheSelection(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "Item")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 0}, "10")
+	u.Sheet().Set(sheet.Ref{Col: 2, Row: 0}, "=B1*2")
+	for r := 1; r < 3; r++ {
+		u.Sheet().Set(sheet.Ref{Col: 0, Row: r}, "x")
+		u.Sheet().Set(sheet.Ref{Col: 1, Row: r}, fmt.Sprint(10*(r+1)))
+	}
+	// C1:C3, filled down from the top row: column B is not in the selection,
+	// so its numbers are left alone.
+	press(u, key(term.KRight), key(term.KRight))
+	press(u, shift(term.KDown), shift(term.KDown))
+	press(u, ctrl('d'))
+	if got := u.Sheet().Get(sheet.Ref{Col: 1, Row: 2}); got != "30" {
+		t.Errorf("B3 = %q, the fill should not have touched it", got)
+	}
+	if got := u.Sheet().Get(sheet.Ref{Col: 2, Row: 1}); got != "=B2*2" {
+		t.Errorf("C2 = %q, want =B2*2", got)
+	}
+	if got := u.Sheet().Get(sheet.Ref{Col: 2, Row: 2}); got != "=B3*2" {
+		t.Errorf("C3 = %q, want =B3*2", got)
+	}
+	if got := u.Note(); got != "FILLED 2 CELLS DOWN" {
+		t.Errorf("note = %q", got)
+	}
+	if got := strings.TrimSpace(shownCell(u, 2, 2)); got != "60" {
+		t.Errorf("C3 shows %q, want 60", got)
+	}
+}
+
+func TestFillDownFromASingleCellUsesTheRowAbove(t *testing.T) {
+	u := New(sheet.New())
+	u.Sheet().Set(sheet.Ref{Col: 0, Row: 0}, "5")
+	u.Sheet().Set(sheet.Ref{Col: 1, Row: 0}, "=A1+1")
+	press(u, key(term.KRight), key(term.KDown)) // B2, empty
+	press(u, ctrl('d'))
+	if got := u.Sheet().Get(sheet.Ref{Col: 1, Row: 1}); got != "=A2+1" {
+		t.Errorf("B2 = %q, want =A2+1", got)
+	}
+	// Nothing above A1 to fill from.
+	press(u, key(term.KHome), key(term.KUp), key(term.KUp))
+	press(u, ctrl('d'))
+	if got := u.Note(); got != "NOTHING ABOVE TO FILL FROM" {
+		t.Errorf("note = %q", got)
+	}
+}
+
+func TestEscAndTypingDropTheSelection(t *testing.T) {
+	u := New(sheet.New())
+	press(u, shift(term.KRight), shift(term.KDown))
+	if _, _, ok := u.Selection(); !ok {
+		t.Fatalf("no selection to start with")
+	}
+	press(u, key(term.KEsc))
+	if _, _, ok := u.Selection(); ok {
+		t.Errorf("escape did not drop the selection")
+	}
+	press(u, shift(term.KRight))
+	typeText(u, "x")
+	if _, _, ok := u.Selection(); ok {
+		t.Errorf("typing did not drop the selection")
+	}
+}
+
+func shownCell(u *UI, col, row int) string {
+	ls := lines(u, 80, 24)
+	return strings.TrimRight(cellText(ls, col, row), " ")
+}

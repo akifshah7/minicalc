@@ -5,7 +5,7 @@
 //
 // Keys are named the way they are shown: enter, tab, esc, up, down, left,
 // right, home, end, pgup, pgdn, delete, backspace, f2, a single character, or
-// any of those with a ctrl- prefix (ctrl-q, ctrl-right).
+// any of those with a modifier prefix (ctrl-q, ctrl-right, shift-down).
 package drive
 
 import (
@@ -120,15 +120,26 @@ func parseSize(s string) (int, int, error) {
 
 func lookupKey(name string) (term.Event, bool) {
 	name = strings.ToLower(name)
-	if rest, ok := strings.CutPrefix(name, "ctrl-"); ok {
-		if len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
+	for _, mod := range []struct {
+		prefix string
+		bit    term.Mod
+	}{
+		{"ctrl-", term.ModCtrl},
+		{"shift-", term.ModShift},
+		{"alt-", term.ModAlt},
+	} {
+		rest, ok := strings.CutPrefix(name, mod.prefix)
+		if !ok {
+			continue
+		}
+		if mod.bit == term.ModCtrl && len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
 			return term.Event{Kind: term.KCtrl, Rune: rune(rest[0])}, true
 		}
 		ev, ok := lookupKey(rest)
 		if !ok || ev.Kind == term.KCtrl || ev.Kind == term.KRune {
 			return term.Event{}, false
 		}
-		ev.Mod |= term.ModCtrl
+		ev.Mod |= mod.bit
 		return ev, true
 	}
 	named := map[string]term.Kind{

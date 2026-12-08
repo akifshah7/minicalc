@@ -1,0 +1,134 @@
+# Copy, paste and fill: what happens to the references in a formula.
+#
+# The sheet has a tax rate in B2 and an order table from row 4 down. The
+# totals read the rate with $, so copying a total keeps the rate where it is
+# while the row's own Qty and Price move with the copy. Copying a formula to
+# where a relative reference would leave the grid gives #REF!.
+
+type Tax rate
+key enter
+key right
+type 0.2
+key enter
+key down
+key left
+type Item
+key enter
+key up
+key right
+type Qty
+key enter
+key up
+key right
+type Price
+key enter
+key up
+key right
+type Total
+key enter
+type =B5*C5*(1+$B$2)
+key enter
+key up
+key left left left
+type Apples
+key enter
+key up
+key right
+type 2
+key enter
+key up
+key right
+type 10
+key enter
+key left left
+type Pears
+key enter
+key up
+key right
+type 1
+key enter
+key up
+key right
+type 8
+key enter
+key left left
+type Plums
+key enter
+key up
+key right
+type 5
+key enter
+key up
+key right
+type 2
+key enter
+key up
+key right right
+type =A6&" @ "&$B$2
+key enter
+dump sheet
+
+# Fill down: select D5:D7 and Ctrl-D. Each row gets its own Qty and Price,
+# which are relative, while the tax rate stays because it is written $B$2.
+key up up up
+key left
+key shift-down shift-down
+key ctrl-d
+dump filled down
+
+# Copy the three totals and paste them four rows lower: every relative
+# reference moves down four, the tax rate does not.
+key up up
+key shift-down shift-down
+key ctrl-c
+key down down
+key ctrl-v
+dump pasted four rows down
+
+# One column to the right: B5 and C5 become C5 and D5, and $B$2 is untouched.
+key up up up up up up
+key ctrl-c
+key right
+key ctrl-v
+dump pasted one column right
+
+# The values are on the screen; a cell cannot also show the formula it came
+# from. The rest of the script selects each pasted and filled cell in turn, so
+# the status line shows the formula next to the value it works out to. A small
+# screen keeps each dump short.
+resize 80x6
+key left
+dump D5 =B5*C5*(1+$B$2)
+key down
+dump D6 filled down from D5
+key down
+dump D7 filled down from D5
+key down down
+dump D9 pasted from D5
+key down
+dump D10 pasted from D6
+key down
+dump D11 pasted from D7
+key up up up up up up
+key right
+dump E5 pasted from D5
+key down down
+dump E7 source for the edge cases
+
+# Now the two ways a reference can leave the sheet. E7 reads A6, and copying it
+# to row 1 moves that reference to row 0: #REF! in the formula, and so in the
+# cell, while $B$2 in the same formula is untouched.
+key ctrl-c
+key up up up up up up
+key ctrl-v
+dump E1 pasted off the top
+
+# The same formula copied four columns left: now the column would come before
+# A. Again #REF!, again $B$2 unaffected. This one lands on A6, so the item name
+# there is replaced by the #REF! formula, and E7 that reads it goes with it.
+key down down down down down down
+key ctrl-c
+key up
+key left left left left
+key ctrl-v
+dump A6 pasted off the left

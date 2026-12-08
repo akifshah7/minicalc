@@ -112,8 +112,8 @@ const (
 )
 
 // IsNumber reports whether text should be treated as a number. The test is
-// deliberately strict: no surrounding spaces, no trailing junk. Formulas
-// (later) will decide their own alignment from their value.
+// deliberately strict: no surrounding spaces, no trailing junk. A formula does
+// not go through it: its value decides what it looks like.
 func IsNumber(text string) bool {
 	if text == "" {
 		return false
@@ -135,14 +135,26 @@ func AlignFor(text string) Align {
 	return AlignLeft
 }
 
-// Sheet is a sparse grid of raw cell text.
+// Sheet is a sparse grid of raw cell text, plus the values of the cells that
+// hold formulas and the bookkeeping that keeps those values current.
 type Sheet struct {
 	cells map[Ref]string
+
+	prog       map[Ref]*program
+	cache      map[Ref]Value
+	dependents map[Ref]map[Ref]struct{}
+	rangeDeps  []rangeDep
+	onEval     func(Ref) // test hook, called after a formula is worked out
 }
 
 // New returns an empty sheet.
 func New() *Sheet {
-	return &Sheet{cells: make(map[Ref]string)}
+	return &Sheet{
+		cells:      make(map[Ref]string),
+		prog:       make(map[Ref]*program),
+		cache:      make(map[Ref]Value),
+		dependents: make(map[Ref]map[Ref]struct{}),
+	}
 }
 
 // Get returns the raw text of a cell, or "" when it is empty.
@@ -150,18 +162,30 @@ func (s *Sheet) Get(ref Ref) string {
 	return s.cells[ref]
 }
 
-// Set stores raw text in a cell; empty text clears it.
+// Set stores raw text in a cell; empty text clears it. A text that starts with
+// = is a formula: it is parsed, remembered, and the cells that read this one
+// (directly or through a range) are marked for recalculation.
 func (s *Sheet) Set(ref Ref, text string) {
+	if !ref.Valid() {
+		return
+	}
 	if text == "" {
-		delete(s.cells, ref)
+		s.Clear(ref)
 		return
 	}
 	s.cells[ref] = text
+	s.compile(ref)
+	s.invalidate(ref)
 }
 
-// Clear empties a cell.
+// Clear empties a cell, taking its dependents out of date with it.
 func (s *Sheet) Clear(ref Ref) {
+	if _, ok := s.cells[ref]; !ok {
+		return
+	}
 	delete(s.cells, ref)
+	s.compile(ref)
+	s.invalidate(ref)
 }
 
 // Len is the number of non-empty cells.

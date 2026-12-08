@@ -1,0 +1,274 @@
+# The formula language, typed in from the keyboard.
+#
+# The script fills a small budget sheet, then changes one quantity so the next
+# screen shows every formula that reads it following along. Everything is typed
+# the way a person would type it: characters start an edit, tab and enter
+# commit it, and the arrow keys move around the grid.
+
+# Row 1: headings.
+type Item
+key tab
+type Qty
+key tab
+type Price
+key tab
+type Total
+key enter
+key home
+
+# Rows 2 to 5: four items, each total a formula of its own row.
+type Apples
+key tab
+type 2
+key tab
+type 2
+key tab
+type =B2*C2
+key enter
+key home
+
+type Coffee
+key tab
+type 1
+key tab
+type 8
+key tab
+type =B3*C3
+key enter
+key home
+
+type Tea
+key tab
+type 5
+key tab
+type 1
+key tab
+type =B4*C4
+key enter
+key home
+
+type Milk
+key tab
+type 2
+key tab
+type 1.5
+key tab
+type =B5*C5
+key enter
+key home
+
+# A blank row, then the functions, two to a row.
+key down
+
+# Row 7: SUM and AVERAGE over the range D2:D5.
+type SUM
+key tab
+type =SUM(D2:D5)
+key tab
+type AVERAGE
+key tab
+type =AVERAGE(D2:D5)
+key enter
+key home
+# Row 8: MIN and MAX.
+type MIN
+key tab
+type =MIN(D2:D5)
+key tab
+type MAX
+key tab
+type =MAX(D2:D5)
+key enter
+key home
+# Row 9: COUNT, and ROUND with a digit count.
+type COUNT
+key tab
+type =COUNT(D2:D5)
+key tab
+type ROUND
+key tab
+type =ROUND(B7/3,2)
+key enter
+key home
+# Row 10: ABS, and IF with a comparison and two text branches.
+type ABS
+key tab
+type =ABS(0-B7)
+key tab
+type IF
+key tab
+type =IF(B7>15,"over","under")
+key enter
+key home
+# Row 11: AND and OR over comparisons.
+type AND
+key tab
+type =AND(B2>1,B3>1)
+key tab
+type OR
+key tab
+type =OR(B2>5,B3>5)
+key enter
+key home
+# Row 12: NOT, and brackets against ^.
+type NOT
+key tab
+type =NOT(B2>1)
+key tab
+type BRACKETS
+key tab
+type =(B2+B3)*2^2
+key enter
+key home
+# Row 13: $ pins both halves of a reference; & joins text.
+type ABS REF
+key tab
+type =$C$2*$B$2
+key tab
+type CONCAT
+key tab
+type =A2&" x "&B2
+key enter
+key home
+
+# A blank row, then the mistakes a sheet has to show and pass on.
+key down
+
+# Row 15.
+type Division
+key tab
+type =1/0
+key enter
+key home
+# Row 16.
+type Bad ref
+key tab
+type =A0
+key enter
+key home
+# Row 17.
+type Unknown
+key tab
+type =SUMX(1,2)
+key enter
+key home
+# Row 18.
+type Syntax
+key tab
+type =1+
+key enter
+key home
+# Row 19.
+type Loop
+key tab
+type =B19
+key enter
+key home
+# Row 20.
+type Passed on
+key tab
+type =B15+1
+key enter
+key home
+
+dump filled
+
+# B2 changes from 2 to 6. The total on its row, the sum, the average,
+# the rounding, IF, OR, the brackets, the absolute reference and the
+# text joined with & all read it, and all follow it.
+key up up up up up up up up up up up up up up up up up up up
+key right
+type 6
+key enter
+key up
+key right
+key right
+dump recalculated
+
+# The values above are what the cells work out to; a cell cannot also show
+# the formula it came from. The status line can, so the rest of the script
+# walks over every formula in the sheet, row by row: the left formula in
+# column B, then the right one in column D. Each dump names the cell and its
+# formula in the header, the status line shows that same text as it was typed,
+# and the cell shows what it worked out to. A small screen keeps a dump short;
+# the sheet is six columns wide.
+resize 80x6
+key home
+key right
+dump B2 6 typed, not a formula
+key home
+key right right right
+dump D2 =B2*C2
+key down down down down down
+key home
+key right
+dump B7 =SUM(D2:D5)
+key home
+key right right right
+dump D7 =AVERAGE(D2:D5)
+key down
+key home
+key right
+dump B8 =MIN(D2:D5)
+key home
+key right right right
+dump D8 =MAX(D2:D5)
+key down
+key home
+key right
+dump B9 =COUNT(D2:D5)
+key home
+key right right right
+dump D9 =ROUND(B7/3,2)
+key down
+key home
+key right
+dump B10 =ABS(0-B7)
+key home
+key right right right
+dump D10 =IF(B7>15,"over","under")
+key down
+key home
+key right
+dump B11 =AND(B2>1,B3>1)
+key home
+key right right right
+dump D11 =OR(B2>5,B3>5)
+key down
+key home
+key right
+dump B12 =NOT(B2>1)
+key home
+key right right right
+dump D12 =(B2+B3)*2^2
+key down
+key home
+key right
+dump B13 =$C$2*$B$2
+key home
+key right right right
+dump D13 =A2&" x "&B2
+key down down
+key home
+key right
+dump B15 =1/0
+key down
+key home
+key right
+dump B16 =A0
+key down
+key home
+key right
+dump B17 =SUMX(1,2)
+key down
+key home
+key right
+dump B18 =1+
+key down
+key home
+key right
+dump B19 =B19
+key down
+key home
+key right
+dump B20 =B15+1

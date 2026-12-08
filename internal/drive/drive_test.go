@@ -337,3 +337,147 @@ func TestResizeScript(t *testing.T) {
 		}
 	}
 }
+
+// TestFormulaScript keeps the fourth example working and checks what it shows:
+// the formula language, the values it works out, the errors, and the screen
+// after one input changes.
+func TestFormulaScript(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/formulas.txt")
+	if err != nil {
+		t.Fatalf("reading the formula script: %v", err)
+	}
+	out, err := Run(string(data), 80, 24)
+	if err != nil {
+		t.Fatalf("formula script: %v", err)
+	}
+	filled := out[strings.Index(out, "[filled]"):strings.Index(out, "[recalculated]")]
+	audit := out[strings.Index(out, "[B2 6 typed"):]
+	recalc := out[strings.Index(out, "[recalculated]"):strings.Index(out, "[B2 6 typed")]
+	for _, want := range []string{
+		"SUM                20", // a range summed
+		"AVERAGE             5", // and averaged
+		"MIN                 3", // MIN over the same range
+		"MAX                 8", // MAX
+		"COUNT               4", // COUNT counts numbers only
+		"ROUND            6.67", // digits argument
+		"ABS                20", // ABS
+		"IF         over",       // a comparison and text branches
+		"AND        FALSE",      // AND of two comparisons
+		"NOT        FALSE",      // NOT
+		"BRACKETS           12", // brackets before ^
+		"ABS REF             4", // $C$2*$B$2
+		"CONCAT     Apples x 2", // text joined with &
+		"Division   #DIV/0!",    // the error values, each in its cell
+		"Bad ref    #REF!",
+		"Unknown    #NAME?",
+		"Syntax     #ERROR!",
+		"Loop       #CIRC!",
+		"Passed on  #DIV/0!", // and passed on to a cell that reads one
+	} {
+		if !strings.Contains(filled, want) {
+			t.Errorf("the filled screen is missing %q:\n%s", want, filled)
+		}
+	}
+	for _, want := range []string{
+		"Apples              6          2         12", // the row total followed B2
+		"SUM                28",                       // and so did every formula that reads it
+		"AVERAGE             7",
+		"MAX                12",
+		"ROUND            9.33",
+		"ABS                28",
+		"OR         TRUE", // OR now sees B2 above five
+		"BRACKETS           28",
+		"ABS REF            12",
+		"CONCAT     Apples x 6",
+		"D2 | =B2*C2", // the status line keeps the formula, the cell its value
+	} {
+		if !strings.Contains(recalc, want) {
+			t.Errorf("the recalculated screen is missing %q:\n%s", want, recalc)
+		}
+	}
+	// The rest of the script selects every formula in turn, so each dump pairs
+	// the text that was typed (in the header and the status line) with what the
+	// cell worked out to.
+	stops := []struct{ name, header, status, value string }{
+		{"B2", "6 typed, not a formula", "6", "   2 Apples              6          2         12"},
+		{"D2", "=B2*C2", "=B2*C2", ""},
+		{"B7", "=SUM(D2:D5)", "=SUM(D2:D5)", "   7 SUM                28"},
+		{"D7", "=AVERAGE(D2:D5)", "=AVERAGE(D2:D5)", "AVERAGE             7"},
+		{"B8", "=MIN(D2:D5)", "=MIN(D2:D5)", "   8 MIN                 3"},
+		{"D8", "=MAX(D2:D5)", "=MAX(D2:D5)", "MAX                12"},
+		{"B9", "=COUNT(D2:D5)", "=COUNT(D2:D5)", "COUNT               4"},
+		{"D9", "=ROUND(B7/3,2)", "=ROUND(B7/3,2)", "ROUND            9.33"},
+		{"B10", "=ABS(0-B7)", "=ABS(0-B7)", "  10 ABS                28"},
+		{"D10", `=IF(B7>15,"over","under")`, `=IF(B7>15,"over","under")`, "IF         over"},
+		{"B11", "=AND(B2>1,B3>1)", "=AND(B2>1,B3>1)", "AND        FALSE"},
+		{"D11", "=OR(B2>5,B3>5)", "=OR(B2>5,B3>5)", "OR         TRUE"},
+		{"B12", "=NOT(B2>1)", "=NOT(B2>1)", "NOT        FALSE"},
+		{"D12", "=(B2+B3)*2^2", "=(B2+B3)*2^2", "BRACKETS           28"},
+		{"B13", "=$C$2*$B$2", "=$C$2*$B$2", "ABS REF            12"},
+		{"D13", `=A2&" x "&B2`, `=A2&" x "&B2`, "CONCAT     Apples x 6"},
+		{"B15", "=1/0", "=1/0", "Division   #DIV/0!"},
+		{"B16", "=A0", "=A0", "Bad ref    #REF!"},
+		{"B17", "=SUMX(1,2)", "=SUMX(1,2)", "Unknown    #NAME?"},
+		{"B18", "=1+", "=1+", "Syntax     #ERROR!"},
+		{"B19", "=B19", "=B19", "Loop       #CIRC!"},
+		{"B20", "=B15+1", "=B15+1", "  20 Passed on  #DIV/0!"},
+	}
+	for _, stop := range stops {
+		want := "[" + stop.name + " " + stop.header + "] 80x6  cursor " + stop.name + "  ready"
+		if !strings.Contains(audit, want) {
+			t.Errorf("the audit never stops at %q:\n%s", want, audit)
+		}
+		if want := stop.name + " | " + stop.status + " "; !strings.Contains(audit, want) {
+			t.Errorf("the status line does not show %q:\n%s", want, audit)
+		}
+		if stop.value != "" && !strings.Contains(audit, stop.value) {
+			t.Errorf("the cell next to %s does not show %q:\n%s", stop.name, stop.value, audit)
+		}
+	}
+	// Every formula cell of the sheet is audited exactly once.
+	if got, want := strings.Count(audit, "] 80x6  cursor "), len(stops); got != want {
+		t.Errorf("the audit has %d stops, want %d (one per formula cell)", got, want)
+	}
+}
+
+// TestCopyScript keeps the fifth example working: copying, pasting and filling
+// move relative references, leave $ parts alone, and turn a reference pushed
+// off the sheet into #REF!.
+func TestCopyScript(t *testing.T) {
+	data, err := os.ReadFile("../../scripts/copy.txt")
+	if err != nil {
+		t.Fatalf("reading the copy script: %v", err)
+	}
+	out, err := Run(string(data), 80, 24)
+	if err != nil {
+		t.Fatalf("copy script: %v", err)
+	}
+	filled := out[strings.Index(out, "[filled down]"):]
+	for _, want := range []string{
+		// The fill wrote each row's own Qty and Price, and kept the $ rate.
+		"D7 | =B7*C7*(1+$B$2)",
+		"D9:D11 | =B11*C11*(1+$B$2)",
+		"PASTED D9:D11 AT D9",
+		// One column right: both relative refs moved, the pinned one did not.
+		"E5 | =C5*D5*(1+$B$2)",
+		// The audit pairs each formula with its value in the grid above it.
+		"D6 | =B6*C6*(1+$B$2)",
+		"   6 Pears               1          8        9.6",
+		"D10 | =B10*C10*(1+$B$2)",
+		"E7 | =A6&\" @ \"&$B$2",
+		"Pears @ 0.2",
+		// Off the top: the relative reference is #REF!, the $ one is not.
+		"E1 | =#REF!&\" @ \"&$B$2",
+		"#REF!&\" @ \"&$B$2",
+		// Off the left: same story, and the cell shows the error.
+		"A6 | =#REF!&\" @ \"&$B$2",
+		"   6 #REF!               1          8        9.6",
+	} {
+		if !strings.Contains(filled, want) {
+			t.Errorf("the copy script output is missing %q:\n%s", want, filled)
+		}
+	}
+	if strings.Contains(filled, "=#REF!&\" @ \"&$#REF!") {
+		t.Errorf("the $ reference was moved too:\n%s", filled)
+	}
+}

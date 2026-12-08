@@ -44,6 +44,19 @@ type UI struct {
 	winStart int // first rune of the edit shown in the cell
 
 	rows int // last laid-out data rows, used by page up/down
+
+	// A selection is the rectangle between anchor and the cursor; it is only
+	// shown and used while sel is set, which extending it with shift-arrows
+	// turns on.
+	anchor sheet.Ref
+	sel    bool
+
+	clip sheet.Block // the last block copied, kept for pasting
+
+	// note is a short message about what the last key did, shown on the hint
+	// line until the next key. It is state, not decoration: the scripted
+	// driver dumps it, so the transcript says what happened.
+	note string
 }
 
 // New returns a view on s with the cursor in A1.
@@ -63,14 +76,35 @@ func (u *UI) Mode() Mode { return u.mode }
 // EditText returns the text in the cell's editor.
 func (u *UI) EditText() string { return string(u.edit) }
 
+// Selection reports the selected rectangle when one is active, in either
+// corner order.
+func (u *UI) Selection() (from, to sheet.Ref, ok bool) {
+	if !u.sel {
+		return u.cur, u.cur, false
+	}
+	from, to = u.anchor, u.cur
+	if from.Col > to.Col {
+		from.Col, to.Col = to.Col, from.Col
+	}
+	if from.Row > to.Row {
+		from.Row, to.Row = to.Row, from.Row
+	}
+	return from, to, true
+}
+
+// Note returns the message the last key left for the hint line.
+func (u *UI) Note() string { return u.note }
+
 // View reports the first visible row and column.
 func (u *UI) View() (row, col int) { return u.top, u.left }
 
 // Handle applies one key event and reports whether the program should quit.
+// Ctrl-Q quits; Ctrl-C is copy, the way a spreadsheet uses it.
 func (u *UI) Handle(ev term.Event) (quit bool) {
-	if ev.Kind == term.KCtrl && (ev.Rune == 'q' || ev.Rune == 'c') {
+	if ev.Kind == term.KCtrl && ev.Rune == 'q' {
 		return true
 	}
+	u.note = ""
 	if u.mode == ModeEdit {
 		u.handleEdit(ev)
 		return false
@@ -94,6 +128,7 @@ func (u *UI) handleNormal(ev term.Event) {
 		}
 		u.startEdit(string(cur))
 	case term.KDelete:
+		u.sel = false
 		u.s.Clear(u.cur)
 	case term.KUp:
 		u.step(0, -1, ev.Mod)
@@ -106,24 +141,109 @@ func (u *UI) handleNormal(ev term.Event) {
 	case term.KTab:
 		u.move(u.cur.Col+1, u.cur.Row)
 	case term.KHome:
-		u.move(0, u.cur.Row)
+		u.goTo(0, u.cur.Row, ev.Mod)
 	case term.KEnd:
 		if col, ok := u.s.LastColInRow(u.cur.Row); ok {
-			u.move(col, u.cur.Row)
+			u.goTo(col, u.cur.Row, ev.Mod)
 		}
 	case term.KPageUp:
-		u.move(u.cur.Col, u.cur.Row-u.page())
+		u.goTo(u.cur.Col, u.cur.Row-u.page(), ev.Mod)
 	case term.KPageDown:
-		u.move(u.cur.Col, u.cur.Row+u.page())
+		u.goTo(u.cur.Col, u.cur.Row+u.page(), ev.Mod)
+	case term.KCtrl:
+		switch ev.Rune {
+		case 'c':
+			u.copySelection()
+		case 'v':
+			u.paste()
+		case 'd':
+			u.fillDown()
+		}
+	case term.KEsc:
+		u.sel = false
 	}
 }
 
+// goTo moves, extending the selection when shift is held.
+func (u *UI) goTo(col, row int, mod term.Mod) {
+	if mod&term.ModShift != 0 {
+		u.extendTo(col, row)
+		return
+	}
+	u.move(col, row)
+}
+
+// copySelection takes the selection (or just the cursor cell) into the
+// clipboard. The clipboard lives in this process: there is no system clipboard
+// in a terminal without asking the terminal for one.
+func (u *UI) copySelection() {
+	from, to, _ := u.Selection()
+	u.clip = u.s.CopyBlock(from, to)
+	u.note = fmt.Sprintf("COPIED %s", blockName(from, to))
+}
+
+// paste writes the clipboard at the cursor, moving references the way a copy
+// does, and leaves the pasted block selected.
+func (u *UI) paste() {
+	if u.clip.W == 0 || u.clip.H == 0 {
+		u.note = "NOTHING COPIED"
+		return
+	}
+	u.s.PasteBlock(u.clip, u.cur)
+	u.anchor = u.cur
+	u.sel = true
+	to := sheet.Ref{Col: u.cur.Col + u.clip.W - 1, Row: u.cur.Row + u.clip.H - 1}
+	if to.Col >= sheet.MaxCols {
+		to.Col = sheet.MaxCols - 1
+	}
+	if to.Row >= sheet.MaxRows {
+		to.Row = sheet.MaxRows - 1
+	}
+	u.cur = to
+	u.note = fmt.Sprintf("PASTED %s AT %s", blockName(u.anchor, to), u.anchor)
+}
+
+// fillDown copies the top row of the selection (or the cell above, when only
+// one row is selected) into the rows below it.
+func (u *UI) fillDown() {
+	from, to, ok := u.Selection()
+	if !ok {
+		// A single cell: fill from the cell above it, as a spreadsheet does.
+		if u.cur.Row == 0 {
+			u.note = "NOTHING ABOVE TO FILL FROM"
+			return
+		}
+		from = sheet.Ref{Col: u.cur.Col, Row: u.cur.Row - 1}
+		to = u.cur
+	}
+	n := u.s.FillDown(from, to)
+	u.sel = false
+	if n == 0 {
+		u.note = "NEED A ROW BELOW TO FILL"
+		return
+	}
+	u.note = fmt.Sprintf("FILLED %d CELLS DOWN", n)
+}
+
+// blockName names a rectangle the way a person writes it: A1, or A1:C3.
+func blockName(from, to sheet.Ref) string {
+	if from == to {
+		return from.String()
+	}
+	return from.String() + ":" + to.String()
+}
+
 // step moves one cell, or jumps to the edge of the data when Ctrl is held.
+// Shift keeps the anchor and extends the selection.
 func (u *UI) step(dCol, dRow int, mod term.Mod) {
 	if mod&term.ModCtrl != 0 {
 		if ref, ok := u.s.Jump(u.cur, dCol, dRow); ok {
 			u.move(ref.Col, ref.Row)
 		}
+		return
+	}
+	if mod&term.ModShift != 0 {
+		u.extendTo(u.cur.Col+dCol, u.cur.Row+dRow)
 		return
 	}
 	u.move(u.cur.Col+dCol, u.cur.Row+dRow)
@@ -235,6 +355,7 @@ func (u *UI) editView() (string, int) {
 }
 
 func (u *UI) startEdit(text string) {
+	u.sel = false
 	u.mode = ModeEdit
 	u.edit = []rune(text)
 	u.pos = len(u.edit)
@@ -250,7 +371,23 @@ func (u *UI) commit() {
 	u.winStart = 0
 }
 
+// move puts the cursor on a cell and drops any selection.
 func (u *UI) move(col, row int) {
+	u.sel = false
+	u.moveTo(col, row)
+}
+
+// extendTo moves the cursor and keeps the selection growing from its anchor.
+func (u *UI) extendTo(col, row int) {
+	if !u.sel {
+		u.anchor = u.cur
+		u.sel = true
+	}
+	u.moveTo(col, row)
+}
+
+// moveTo puts the cursor on a cell, clamped to the grid.
+func (u *UI) moveTo(col, row int) {
 	if col < 0 {
 		col = 0
 	}
@@ -346,12 +483,14 @@ func (u *UI) Draw(c *screen.Canvas) {
 			if ref == u.cur && u.mode == ModeEdit {
 				continue // the editor's own window replaces the cell below
 			}
-			text := u.s.Get(ref)
+			// A formula shows what it worked out to; the status line keeps
+			// the formula itself.
+			text, align := u.s.Display(ref)
 			if text == "" {
 				continue
 			}
 			x := gutterW + i*colStep
-			if sheet.IsNumber(text) {
+			if align == sheet.AlignRight {
 				if screen.StringWidth(text) > cellW {
 					c.Put(x, y, strings.Repeat("#", cellW), screen.AttrNone)
 					continue
@@ -369,7 +508,27 @@ func (u *UI) Draw(c *screen.Canvas) {
 		vis, _ := u.editView()
 		c.Put(selX, selY, vis, screen.AttrReverse)
 	} else {
-		c.SetAttr(selX, selY, cellW, screen.AttrReverse)
+		// The whole selection is highlighted, the cursor's cell with it; the
+		// highlight recolours what is already drawn, so spilled text stays
+		// readable underneath.
+		from, to, ok := u.Selection()
+		if ok {
+			for row := from.Row; row <= to.Row; row++ {
+				y := rowY(row - u.top)
+				if y < 1 || y > rows {
+					continue
+				}
+				for col := from.Col; col <= to.Col; col++ {
+					x := cellX(col - u.left)
+					if x+cellW <= 0 || x >= w {
+						continue
+					}
+					c.SetAttr(x, y, cellW, screen.AttrReverse)
+				}
+			}
+		} else {
+			c.SetAttr(selX, selY, cellW, screen.AttrReverse)
+		}
 	}
 
 	u.drawStatus(c, w, h)
@@ -422,8 +581,13 @@ func (u *UI) drawStatus(c *screen.Canvas, w, h int) {
 	if u.mode == ModeEdit {
 		label = "EDIT"
 	}
+	name := u.cur.String()
+	if from, to, ok := u.Selection(); ok {
+		name = blockName(from, to)
+	}
 	text := u.s.Get(u.cur)
 	if u.mode == ModeEdit {
+		name = u.cur.String()
 		text = string(u.edit)
 	}
 	text = strings.Map(func(r rune) rune {
@@ -432,7 +596,7 @@ func (u *UI) drawStatus(c *screen.Canvas, w, h int) {
 		}
 		return r
 	}, text)
-	left := " " + u.cur.String() + " | " + text
+	left := " " + name + " | " + text
 
 	c.Fill(0, ys, w, screen.AttrNone)
 	mx := w - screen.StringWidth(label) - 1
@@ -446,9 +610,12 @@ func (u *UI) drawStatus(c *screen.Canvas, w, h int) {
 	c.Put(0, ys, clip(left, avail, sheet.AlignLeft), screen.AttrBold)
 	c.Put(mx, ys, label, screen.AttrBold)
 
-	hint := "arrows move  enter edit  type to type  del clear  ctrl-q quit"
+	hint := "arrows move  shift-arrows select  ctrl-c/v copy-paste  ctrl-d fill  ctrl-q quit"
 	if u.mode == ModeEdit {
 		hint = "enter commit  esc cancel  left/right move  ctrl-q quit"
+	}
+	if u.note != "" {
+		hint = u.note
 	}
 	c.Fill(0, yh, w, screen.AttrDim)
 	c.Put(1, yh, clip(hint, w-1, sheet.AlignLeft), screen.AttrDim)

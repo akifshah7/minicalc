@@ -1,0 +1,78 @@
+# Long text, wide numbers, ctrl+arrow jumps and sideways scrolling.
+#   ./bin/minicalc -script scripts/layout.txt -size 80x24
+
+# --- long text spills into the empty cells on its right ------------------
+# "Quarterly totals" is 16 characters wide, so it runs over the gap and into
+# column B. Column C holds "Total", which is where the spill stops.
+type Quarterly totals
+key tab
+key tab
+type Total
+key enter
+
+# A neighbour holding something cuts the text off at the column edge.
+key home
+key down
+type Region breakdown
+key tab
+type Value
+key enter
+
+# A number wider than its column is shown as hashes, never chopped.
+key home
+type 123456789012345
+key enter
+type 42
+key enter
+dump spill-and-hashes
+
+# --- ctrl+arrows jump to the edge of the data ---------------------------
+# A block in rows 7 and 8: names in A, two numbers in B and C.
+key down
+type North
+key tab
+type 12
+key tab
+type 30
+key enter
+key home
+type South
+key tab
+type 8
+key tab
+type 45
+key enter
+
+# A total row further down, so ctrl+down has somewhere to land.
+key down
+key down
+key home
+type Total
+key tab
+type 20
+key tab
+type 75
+key enter
+
+# From A8 (South): ctrl+right runs to the end of the row, ctrl+down to the
+# next block below.
+key home
+key up
+key up
+key up
+key up
+key ctrl-right
+dump ctrl-right
+key ctrl-down
+dump ctrl-down
+
+# --- moving right scrolls sideways, out to columns AA and AB -----------
+# The row numbers stay in their gutter and only the columns scroll.
+key right right right right right right right right
+key right right right right right right right right
+key right right right right right right right right
+key right
+type Far right
+key enter
+key up
+dump scrolled-to-AB

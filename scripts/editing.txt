@@ -1,0 +1,96 @@
+# Editing inside a cell, and sheets with wide (two-column) characters.
+#   ./bin/minicalc -script scripts/editing.txt -size 80x24
+
+# --- a long entry slides under the caret --------------------------------
+# The cell is ten columns wide and the entry is nineteen, so while typing the
+# text slides left and the caret stays at the cell's right edge.
+type The quick brown fox
+dump typed-to-the-end
+
+# Walking back into the entry keeps the window still and moves the caret inside
+# the cell; backspace and delete then work on the characters beside it.
+key home
+key right right right right right
+dump caret-in-the-middle
+key backspace
+key delete
+dump edited-mid-word
+
+# Escape puts back what was there: the cell started empty, so it stays empty.
+key esc
+dump after-esc
+
+# --- wide characters -----------------------------------------------------
+# 日本語のシート is fourteen columns wide: it is cut at the cell edge, and the
+# x in B1 stays in its own column.
+type 日本語のシート
+key tab
+type x
+key enter
+key home
+type café crème
+key tab
+type y
+key enter
+key home
+type 😀 ok
+key tab
+type z
+key enter
+
+# A wide value that spills, and one that fills its column exactly.
+key home
+key down
+key down
+type 東京ツアー 2024
+key enter
+key home
+type 東京ツアー
+key enter
+key home
+key up
+key up
+dump wide-characters
+
+# One accented letter, one CJK word and one emoji, each with a marker in the
+# next column to show that the columns do not move.
+key down
+key down
+key down
+type é
+key tab
+type b1
+key enter
+key home
+type 日本
+key tab
+type b2
+key enter
+key home
+type 😀
+key tab
+type b3
+key enter
+key home
+key up
+key up
+dump wide-aligned
+
+# --- esc puts back what an existing cell held ---------------------------
+# A13 holds a value: open it, mangle it, then cancel.
+key down
+key down
+key down
+type Total for Q4
+key enter
+key up
+key enter
+dump opened-for-editing
+key end
+key backspace backspace backspace backspace backspace backspace
+type season
+key home
+type X
+dump mangled
+key esc
+dump restored

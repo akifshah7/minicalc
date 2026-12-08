@@ -1,0 +1,64 @@
+# A short session typed as if at the keyboard.
+#   go build -o bin/minicalc ./cmd/minicalc
+#   ./bin/minicalc -script scripts/demo.txt -size 80x24
+#
+# type TEXT   types the characters into the selected cell
+# key NAME    presses one key: enter, tab, home, end, up, down, left, right,
+#             pgup, pgdn, delete, backspace, esc, f2, ctrl-q, or a single letter
+# resize WxH  changes the screen size
+# dump NAME   prints the screen as plain text
+# quit        stops (ctrl-q also stops)
+
+# Row 1: headings. Tab commits and moves right, Enter commits and moves down.
+type Item
+key tab
+type Cost
+key tab
+type Qty
+key enter
+
+# Three rows of data, one line at a time. Home goes back to column A.
+key home
+type Apples
+key tab
+type 1.25
+key tab
+type 6
+key enter
+key home
+type Coffee
+key tab
+type 8.5
+key tab
+type 2
+key enter
+key home
+type Total
+key tab
+type 9.75
+key tab
+type 8
+key enter
+dump table
+
+# Typing shows in the cell and in the status line until Enter or Esc.
+key home
+type Notes
+dump while-typing
+key esc
+
+# Scrolling: the cursor can walk past the bottom of the window.
+key pgdn
+dump paged-down
+key pgup
+key home
+key up
+key up
+key up
+key up
+key up
+dump back-at-top
+
+# A wider terminal gets more columns without losing anything.
+resize 100x30
+dump resized

@@ -1,0 +1,39 @@
+# Resizing while editing, and while scrolled out at column AB.
+#   ./bin/minicalc -script scripts/resize.txt -size 80x24
+
+# --- mid-edit ------------------------------------------------------------
+# A long entry with the caret walked into the middle of it.
+type A long entry wider than the cell
+key home
+key right right right right right right
+dump 80x24-mid-edit
+
+resize 40x10
+dump 40x10-mid-edit
+resize 20x5
+dump 20x5-mid-edit
+resize 12x3
+dump 12x3-too-small
+resize 80x24
+dump 80x24-again
+key enter
+
+# --- scrolled out at AB --------------------------------------------------
+# Walk right to AB, type there, then shrink and grow again.
+key home
+key right right right right right right right right
+key right right right right right right right right
+key right right right right right right right right
+key right right right
+type Far corner
+key enter
+key up
+dump 80x24-at-AB
+resize 40x10
+dump 40x10-at-AB
+resize 20x5
+dump 20x5-at-AB
+resize 40x10
+dump 40x10-at-AB-again
+resize 80x24
+dump 80x24-at-AB-again
